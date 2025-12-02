@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>霓虹射擊 Neon Shooter</title>
+    <!-- 引入 Google Fonts 科技感字體 -->
+    <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap" rel="stylesheet">
+    <style>
+        body {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            background: radial-gradient(circle at center, #1b1b3a 0%, #0f0f2b 100%);
+            color: #fff;
+            font-family: 'Orbitron', sans-serif;
+            overflow: hidden;
+            touch-action: none; /* 防止手機上下拉動重整 */
+        }
+
+        #game-container {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            max-width: 800px; /* 電腦版最大寬度 */
+            max-height: 100vh;
+            background-color: #050510;
+            overflow: hidden;
+            box-shadow: 0 0 50px rgba(0, 201, 167, 0.2);
+        }
+
+        /* 電腦版加個邊框好看一點 */
+        @media (min-width: 801px) {
+            #game-container {
+                width: 90vmin;
+                height: 80vmin;
+                border-radius: 12px;
+                border: 2px solid #00c9a7;
+            }
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(15, 15, 43, 0.85);
+            backdrop-filter: blur(5px);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            z-index: 10;
+            transition: opacity 0.3s;
+        }
+
+        #ui-overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+
+        h1 {
+            font-size: 3.5rem;
+            margin: 0 0 10px 0;
+            color: #fff;
+            text-shadow: 0 0 10px #00c9a7, 0 0 20px #00c9a7;
+            letter-spacing: 2px;
+        }
+
+        h2 {
+            font-size: 1.5rem;
+            color: #ff9b71;
+            margin-bottom: 40px;
+            text-shadow: 0 0 5px #c9184a;
+        }
+
+        button {
+            padding: 15px 50px;
+            font-size: 1.5rem;
+            font-family: 'Orbitron', sans-serif;
+            font-weight: bold;
+            color: #0f0f2b;
+            background: linear-gradient(45deg, #00c9a7, #00d4ff);
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 15px #00c9a7;
+            transition: all 0.2s ease;
+            text-transform: uppercase;
+        }
+
+        button:hover {
+            transform: scale(1.1);
+            box-shadow: 0 0 30px #00c9a7;
+            color: #fff;
+        }
+
+        button:active {
+            transform: scale(0.95);
+        }
+
+        #score-display {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #fff;
+            z-index: 5;
+            text-shadow: 0 0 5px #00c9a7;
+            pointer-events: none;
+        }
+
+        #controls-hint {
+            position: absolute;
+            bottom: 20px;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.5);
+            font-size: 0.9rem;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas"></canvas>
+        <div id="score-display">SCORE: 0</div>
+        
+        <div id="ui-overlay">
+            <h1 id="overlay-title">NEON SHOOTER</h1>
+            <h2 id="final-score">準備好戰鬥了嗎？</h2>
+            <button id="start-button">START</button>
+            <div id="controls-hint">電腦: 左右鍵移動 / 空白鍵射擊<br>手機: 拖曳移動 (自動射擊)</div>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            const canvas = document.getElementById('gameCanvas');
+            const ctx = canvas.getContext('2d');
+            const uiOverlay = document.getElementById('ui-overlay');
+            const overlayTitle = document.getElementById('overlay-title');
+            const finalScoreDisplay = document.getElementById('final-score');
+            const startButton = document.getElementById('start-button');
+            const scoreDisplay = document.getElementById('score-display');
+            const controlsHint = document.getElementById('controls-hint');
+
+            let animationFrameId;
+            let gameRunning = false;
+            let score = 0;
+            let lastEnemyTime = 0;
+            let enemySpawnInterval = 1000;
+            let stars = [];
+            let particles = []; // 爆炸粒子
+            let frameCount = 0; // 用於控制自動射擊頻率
+
+            // RWD Canvas Resize
+            function resizeCanvas() {
+                canvas.width = canvas.parentElement.clientWidth;
+                canvas.height = canvas.parentElement.clientHeight;
+                if (!gameRunning) {
+                    player.x = canvas.width / 2;
+                    player.y = canvas.height - 80;
+                }
+            }
+            window.addEventListener('resize', resizeCanvas);
+
+            // --- 遊戲物件 ---
+
+            const player = {
+                x: 0,
+                y: 0,
+                radius: 12,
+                color: '#00f2ff', // 霓虹藍
+                speed: 7,
+                isTouch: false // 判斷是否為觸控模式
+            };
+
+            const bullets = [];
+            const enemies = [];
+            const keys = {};
+
+            // --- 初始化 ---
+
+            function initStars() {
+                stars = [];
+                for (let i = 0; i < 100; i++) {
+                    stars.push({
+                        x: Math.random() * canvas.width,
+                        y: Math.random() * canvas.height,
+                        radius: Math.random() * 1.5,
+                        alpha: Math.random(),
+                        speed: 0.5 + Math.random() * 2 // 視差效果：速度不同
+                    });
+                }
+            }
+
+            // --- 輸入控制 (鍵盤 & 觸控) ---
+
+            window.addEventListener('keydown', (e) => keys[e.key] = true);
+            window.addEventListener('keyup', (e) => {
+                keys[e.key] = false;
+                if (e.code === 'Space' && gameRunning && !player.isTouch) {
+                    shootBullet();
+                }
+            });
+
+            // 手機觸控拖曳
+            canvas.addEventListener('touchmove', (e) => {
+                if (!gameRunning) return;
+                e.preventDefault();
+                player.isTouch = true;
+                const touch = e.touches[0];
+                const rect = canvas.getBoundingClientRect();
+                const touchX = touch.clientX - rect.left;
+                
+                // 平滑移動到手指位置
+                player.x = touchX;
+                
+                // 邊界檢查
+                if (player.x < player.radius) player.x = player.radius;
+                if (player.x > canvas.width - player.radius) player.x = canvas.width - player.radius;
+            }, { passive: false });
+
+            canvas.addEventListener('touchstart', (e) => {
+                if(gameRunning) player.isTouch = true;
+            }, {passive: false});
+
+            // --- 核心邏輯 ---
+
+            function createExplosion(x, y, color) {
+                // 產生 10-15 個碎片
+                for (let i = 0; i < 12; i++) {
+                    particles.push({
+                        x: x,
+                        y: y,
+                        vx: (Math.random() - 0.5) * 8,
+                        vy: (Math.random() - 0.5) * 8,
+                        life: 1.0, // 生命值 (透明度)
+                        color: color,
+                        radius: Math.random() * 3 + 1
+                    });
+                }
+            }
+
+            function updatePlayer() {
+                // 鍵盤移動
+                if (!player.isTouch) {
+                    if ((keys['ArrowLeft'] || keys['a']) && player.x > player.radius) {
+                        player.x -= player.speed;
+                    }
+                    if ((keys['ArrowRight'] || keys['d']) && player.x < canvas.width - player.radius) {
+                        player.x += player.speed;
+                    }
+                }
+            }
+
+            function shootBullet() {
+                bullets.push({
+                    x: player.x,
+                    y: player.y - player.radius,
+                    radius: 4,
+                    color: '#ffe600', // 亮黃色
+                    speed: 12
+                });
+            }
+
+            function updateGameObjects(timestamp) {
+                // 自動射擊 (手機模式)
+                if (player.isTouch && frameCount % 15 === 0) { // 每 15 幀射擊一次
+                    shootBullet();
+                }
+
+                // 更新子彈
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    bullets[i].y -= bullets[i].speed;
+                    if (bullets[i].y < 0) bullets.splice(i, 1);
+                }
+
+                // 更新敵人 (難度隨分數增加)
+                let currentInterval = Math.max(300, 1000 - (score * 10)); // 最快每0.3秒一隻
+                if (timestamp - lastEnemyTime > currentInterval) {
+                    const radius = 15 + Math.random() * 10;
+                    enemies.push({
+                        x: Math.random() * (canvas.width - radius * 2) + radius,
+                        y: -30,
+                        radius: radius,
+                        color: '#ff0055', // 霓虹紅
+                        speed: 3 + (score * 0.05) // 越後面越快
+                    });
+                    lastEnemyTime = timestamp;
+                }
+
+                for (let i = enemies.length - 1; i >= 0; i--) {
+                    enemies[i].y += enemies[i].speed;
+                    if (enemies[i].y > canvas.height + 50) {
+                        endGame();
+                        return;
+                    }
+                }
+
+                // 更新爆炸粒子
+                for (let i = particles.length - 1; i >= 0; i--) {
+                    particles[i].x += particles[i].vx;
+                    particles[i].y += particles[i].vy;
+                    particles[i].life -= 0.05; // 慢慢消失
+                    if (particles[i].life <= 0) particles.splice(i, 1);
+                }
+
+                // 背景星星移動
+                stars.forEach(star => {
+                    star.y += star.speed;
+                    if (star.y > canvas.height) {
+                        star.y = 0;
+                        star.x = Math.random() * canvas.width;
+                    }
+                });
+            }
+
+            function checkCollisions() {
+                for (let i = bullets.length - 1; i >= 0; i--) {
+                    for (let j = enemies.length - 1; j >= 0; j--) {
+                        const b = bullets[i];
+                        const e = enemies[j];
+                        const dist = Math.hypot(b.x - e.x, b.y - e.y);
+
+                        if (dist < b.radius + e.radius) {
+                            createExplosion(e.x, e.y, e.color);
+                            bullets.splice(i, 1);
+                            enemies.splice(j, 1);
+                            score += 10;
+                            updateScore();
+                            break; // 子彈消失，跳出內部迴圈
+                        }
+                    }
+                }
+            }
+
+            function draw() {
+                // 清除畫布 (帶一點殘影效果，如果想要拖尾特效可以把 opacity 調成 0.2)
+                ctx.fillStyle = '#050510';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                // 畫星星
+                stars.forEach(star => {
+                    ctx.globalAlpha = star.alpha;
+                    ctx.fillStyle = '#ffffff';
+                    ctx.beginPath();
+                    ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                ctx.globalAlpha = 1.0;
+
+                // --- 啟用發光特效 (Shadow) ---
+                ctx.shadowBlur = 15;
+
+                // 畫玩家
+                ctx.shadowColor = player.color;
+                ctx.fillStyle = player.color;
+                ctx.beginPath();
+                ctx.moveTo(player.x, player.y - 20); // 三角形頂部
+                ctx.lineTo(player.x - 15, player.y + 10);
+                ctx.lineTo(player.x + 15, player.y + 10);
+                ctx.fill();
+
+                // 畫子彈
+                bullets.forEach(b => {
+                    ctx.shadowColor = b.color;
+                    ctx.fillStyle = b.color;
+                    ctx.beginPath();
+                    ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                // 畫敵人
+                enemies.forEach(e => {
+                    ctx.shadowColor = e.color;
+                    ctx.fillStyle = e.color;
+                    ctx.beginPath();
+                    ctx.arc(e.x, e.y, e.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                    // 敵人內核
+                    ctx.fillStyle = '#fff';
+                    ctx.beginPath();
+                    ctx.arc(e.x, e.y, e.radius * 0.4, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+
+                // 畫粒子
+                particles.forEach(p => {
+                    ctx.shadowColor = p.color;
+                    ctx.fillStyle = p.color;
+                    ctx.globalAlpha = p.life;
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+                ctx.globalAlpha = 1.0;
+                
+                // 關閉發光特效以節省效能 (選用)
+                ctx.shadowBlur = 0;
+            }
+
+            function updateScore() {
+                scoreDisplay.innerText = `SCORE: ${score}`;
+            }
+
+            function gameLoop(timestamp) {
+                if (!gameRunning) return;
+
+                frameCount++;
+                updatePlayer();
+                updateGameObjects(timestamp);
+                checkCollisions();
+                draw();
+
+                animationFrameId = requestAnimationFrame(gameLoop);
+            }
+
+            function endGame() {
+                gameRunning = false;
+                cancelAnimationFrame(animationFrameId);
+                overlayTitle.innerText = 'GAME OVER';
+                overlayTitle.style.color = '#ff0055';
+                finalScoreDisplay.innerText = `最終分數: ${score}`;
+                finalScoreDisplay.style.color = '#fff';
+                startButton.innerText = 'RESTART';
+                uiOverlay.classList.remove('hidden');
+                player.isTouch = false; // 重置輸入模式
+            }
+
+            function startGame() {
+                resizeCanvas(); // 確保開始時尺寸正確
+                gameRunning = true;
+                score = 0;
+                frameCount = 0;
+                bullets.length = 0;
+                enemies.length = 0;
+                particles.length = 0;
+                player.x = canvas.width / 2;
+                
+                updateScore();
+                uiOverlay.classList.add('hidden');
+                
+                if (window.innerWidth <= 800) {
+                    player.isTouch = true; // 手機版預設開啟觸控邏輯
+                }
+
+                gameLoop(0);
+            }
+
+            // 初始化
+            initStars();
+            resizeCanvas();
+
+            startButton.addEventListener('click', startGame);
+        });
+    </script>
+</body>
+</html>
